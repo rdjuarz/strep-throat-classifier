@@ -1,4 +1,4 @@
-FROM pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
+﻿FROM pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
 
 WORKDIR /app
 
@@ -11,8 +11,6 @@ RUN pip install -e .
 
 COPY prepare_data.py .
 COPY experiments/ experiments/
-COPY configs/ configs/
 COPY eda/ eda/
-COPY augmented/ augmented/
 
 ENV PYTHONUNBUFFERED=1

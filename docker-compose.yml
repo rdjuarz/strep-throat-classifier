@@ -4,6 +4,7 @@ services:
     volumes:
       - ./take_home_assignment:/data:ro
       - ./results:/app/results
+      - ./datasets:/app/datasets
     deploy:
       resources:
         reservations:

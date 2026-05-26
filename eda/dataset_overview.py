@@ -1,4 +1,14 @@
-"""EDA: Dataset overview — class balance, image dimensions, metadata stats."""
+﻿"""
+EDA: Dataset overview -- class balance, image dimensions, sample grid, symptom stats.
+
+First script to run when exploring a new dataset. Answers basic questions:
+- How many images per class? (60/60 -- perfectly balanced)
+- What are the image dimensions? (varies widely -- need to resize)
+- What do the images actually look like? (sample grid for visual inspection)
+- What symptom columns exist and how complete are they?
+
+All plots are saved to results/figures/ for inclusion in reports.
+"""
 import cv2
 import numpy as np
 import matplotlib
@@ -20,7 +30,7 @@ def main():
     print(f"  Positive (Strep): {(df['label_int']==1).sum()}")
     print(f"  Negative (Healthy): {(df['label_int']==0).sum()}")
 
-    # Class balance
+    # Class balance bar chart -- confirms the dataset is perfectly balanced
     fig, ax = plt.subplots(figsize=(6, 4))
     counts = df["label"].value_counts()
     ax.bar(counts.index, counts.values, color=["#4CAF50", "#F44336"])
@@ -32,7 +42,7 @@ def main():
     fig.savefig(FIGURES_DIR / "class_distribution.png", dpi=150)
     plt.close(fig)
 
-    # Image dimensions
+    # Image dimension survey -- important for choosing resize target
     widths, heights = [], []
     for _, row in df.iterrows():
         img = cv2.imread(str(IMAGE_DIR / row["ImageName"]))
@@ -53,10 +63,10 @@ def main():
     fig.savefig(FIGURES_DIR / "image_dimensions.png", dpi=150)
     plt.close(fig)
 
-    print(f"  Width range: {min(widths)}–{max(widths)}")
-    print(f"  Height range: {min(heights)}–{max(heights)}")
+    print(f"  Width range: {min(widths)}-{max(widths)}")
+    print(f"  Height range: {min(heights)}-{max(heights)}")
 
-    # Sample grid
+    # Sample grid -- 6 strep and 6 healthy for visual comparison
     fig, axes = plt.subplots(2, 6, figsize=(18, 6))
     pos = df[df["label_int"] == 1].sample(6, random_state=42)
     neg = df[df["label_int"] == 0].sample(6, random_state=42)
@@ -77,7 +87,7 @@ def main():
     fig.savefig(FIGURES_DIR / "sample_grid.png", dpi=150)
     plt.close(fig)
 
-    # Symptom columns
+    # Symptom column summary -- check completeness and class distributions
     from strep_lib import SYMPTOM_COLS
     print(f"\nSymptom columns: {SYMPTOM_COLS}")
     for col in SYMPTOM_COLS:

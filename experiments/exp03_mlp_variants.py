@@ -1,4 +1,19 @@
-"""Experiment 03: MLP variants on extracted image features."""
+"""
+Experiment 03: MLP variants on extracted image features.
+
+Tests whether a neural network can learn better decision boundaries than GBT
+on the same v2 color deviation features. Three MLP architectures are compared:
+- Small (64-32): fast, less prone to overfitting
+- Wide (128-64): more capacity for feature interactions
+- Deep (128-64-32): tests if depth helps on this feature set
+
+Feature-space augmentation (Gaussian noise on input features) acts as a
+regularizer since we only have 96 training images. Each model uses 5-fold CV
+with early stopping on validation AUC.
+
+Result: MLPs generally underperform GBT on these features -- the dataset is
+too small for neural nets to find better boundaries than boosted trees.
+"""
 import yaml
 import numpy as np
 import pickle
@@ -9,19 +24,25 @@ from torch.utils.data import Dataset, DataLoader
 from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import roc_auc_score
 
-from strep_lib import IMAGE_DIR, PROCESSED_DIR, OUTPUT_DIR, SEED, NUM_FOLDS, IMAGE_SIZE
+from strep_lib import OUTPUT_DIR, SEED, NUM_FOLDS, IMAGE_SIZE
 from strep_lib.data import load_dataframe, get_holdout_split, get_cv_folds, load_normalized_images
 from strep_lib.features import compute_channel_maps_v2, extract_all_features, compute_grid_features, build_deviation_features
 from strep_lib.models import make_mlp
 from strep_lib.evaluate import threshold_search
 
-with open("configs/exp03_mlp_variants.yaml") as f:
+with open("experiments/configs/exp03_mlp_variants.yaml") as f:
     cfg = yaml.safe_load(f)
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
 class FeatureDataset(Dataset):
+    """Wraps extracted feature vectors for PyTorch DataLoader.
+
+    When augment=True, adds small Gaussian noise to features during training.
+    This is the feature-space equivalent of image augmentation -- it creates
+    slight variations of each sample to reduce overfitting.
+    """
     def __init__(self, features, labels, augment=False):
         self.features = features.astype(np.float32)
         self.labels = labels
@@ -38,6 +59,7 @@ class FeatureDataset(Dataset):
 
 
 def train_mlp_fold(model, train_loader, val_loader, epochs, lr, patience=20):
+    """Train MLP for one fold with warmup, cosine annealing, and early stopping."""
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     warmup = min(10, epochs // 5)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(
@@ -59,6 +81,7 @@ def train_mlp_fold(model, train_loader, val_loader, epochs, lr, patience=20):
             optimizer.step()
         if epoch >= warmup:
             scheduler.step()
+
         model.eval()
         all_p, all_l = [], []
         with torch.no_grad():
@@ -103,6 +126,7 @@ def main():
         folds = get_cv_folds(labels)
         fold_aucs = []
         for fold, (train_idx, val_idx) in enumerate(folds):
+            # Recompute template per fold to prevent data leakage
             template = {ch: np.mean(all_channel_data[ch][train_idx], axis=0) for ch in channel_names}
             X_train = np.array([
                 build_deviation_features(channel_names, {ch: all_channel_data[ch][i:i+1][0] for ch in channel_names}, template)
@@ -112,6 +136,7 @@ def main():
                 build_deviation_features(channel_names, {ch: all_channel_data[ch][i:i+1][0] for ch in channel_names}, template)
                 for i in val_idx
             ])
+            # StandardScaler fit on training fold only
             scaler = StandardScaler().fit(X_train)
             train_ds = FeatureDataset(scaler.transform(X_train), labels[train_idx], augment=True)
             val_ds = FeatureDataset(scaler.transform(X_val), labels[val_idx])

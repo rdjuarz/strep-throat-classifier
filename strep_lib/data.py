@@ -1,3 +1,15 @@
+"""
+Data loading, splitting, and dataset classes for strep throat classification.
+
+Handles three data access patterns:
+1. DataFrame loading from the raw CSV with label encoding
+2. Stratified train/test splitting (80/20) with deterministic seeding
+3. Image loading from either preprocessed PNGs or raw JPGs with on-the-fly normalization
+
+The holdout split is created once and saved to CSV files so all experiments
+evaluate on the exact same 24 test images. Cross-validation folds are also
+deterministic via the fixed random seed.
+"""
 import cv2
 import numpy as np
 import pandas as pd
@@ -14,12 +26,18 @@ from strep_lib import (
 
 
 def load_dataframe():
+    """Load the master CSV and add a binary label column (Positive=1, Negative=0)."""
     df = pd.read_csv(CSV_PATH)
     df["label_int"] = (df["label"] == "Positive").astype(int)
     return df
 
 
 def get_holdout_split(df, holdout_ratio=0.2):
+    """Return (train_df, test_df) using saved CSVs if available.
+
+    On first run inside Docker, prepare_data.py creates the CSVs. Subsequent
+    experiments just load them, guaranteeing the same split every time.
+    """
     if TRAIN_CSV.exists() and TEST_CSV.exists():
         train_df = pd.read_csv(TRAIN_CSV)
         test_df = pd.read_csv(TEST_CSV)
@@ -34,11 +52,17 @@ def get_holdout_split(df, holdout_ratio=0.2):
 
 
 def get_cv_folds(labels, n_splits=NUM_FOLDS, seed=SEED):
+    """Generate stratified k-fold indices. Returns list of (train_idx, val_idx) tuples."""
     skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
     return list(skf.split(labels, labels))
 
 
 def load_images(df, size=IMAGE_SIZE, use_processed=True):
+    """Load images as BGR numpy arrays, preferring preprocessed PNGs when available.
+
+    Preprocessed images are already resized to 224x224 and brightness-normalized
+    by prepare_data.py. Raw images are resized on the fly as a fallback.
+    """
     images = []
     for _, row in df.iterrows():
         name = row["ImageName"]
@@ -53,6 +77,13 @@ def load_images(df, size=IMAGE_SIZE, use_processed=True):
 
 
 def load_normalized_images(df, size=IMAGE_SIZE):
+    """Load images with brightness normalization applied.
+
+    If preprocessed PNGs exist (from prepare_data.py), loads those directly.
+    Otherwise falls back to loading raw images and normalizing on the fly.
+    This ensures all experiments get consistent input regardless of whether
+    prepare_data.py was run first.
+    """
     from strep_lib.anatomy import normalize_image
     use_processed = PROCESSED_DIR.exists() and any(PROCESSED_DIR.iterdir())
     if use_processed:
@@ -60,7 +91,30 @@ def load_normalized_images(df, size=IMAGE_SIZE):
     return [normalize_image(img) for img in load_images(df, size=size, use_processed=False)]
 
 
+
+def resolve_image_paths(df):
+    """Resolve image paths, preferring processed PNGs over raw originals.
+
+    Checks datasets/processed/ first (resized + normalized by prepare_data.py).
+    Falls back to the raw mounted volume if processed versions don't exist.
+    This avoids redundant reprocessing when prepare_data.py has already run.
+    """
+    paths = []
+    for _, row in df.iterrows():
+        name = row["ImageName"]
+        processed_path = PROCESSED_DIR / Path(name).with_suffix(".png")
+        if processed_path.exists():
+            paths.append(str(processed_path))
+        else:
+            paths.append(str(IMAGE_DIR / name))
+    return paths
+
 class ThroatDataset(Dataset):
+    """PyTorch dataset for deep learning experiments (ResNet, etc.).
+
+    Loads images from file paths and applies torchvision transforms.
+    Used with DataLoader for batched training with augmentation.
+    """
     def __init__(self, image_paths, labels, transform=None):
         self.image_paths = image_paths
         self.labels = labels
@@ -80,6 +134,11 @@ class ThroatDataset(Dataset):
 
 
 class StrepDataset(Dataset):
+    """Full dataset with image + symptom data for multimodal experiments.
+
+    Returns (image_tensor, symptom_vector, label) for each sample.
+    Applies normalization on the fly when preprocessed images are not available.
+    """
     def __init__(self, df, transform=None):
         self.df = df.reset_index(drop=True)
         self.transform = transform
@@ -93,7 +152,8 @@ class StrepDataset(Dataset):
 
     def __getitem__(self, idx):
         row = self.df.iloc[idx]
-        img_path = str(IMAGE_DIR / row["ImageName"])
+        processed_path = PROCESSED_DIR / Path(row["ImageName"]).with_suffix(".png")
+        img_path = str(processed_path) if processed_path.exists() else str(IMAGE_DIR / row["ImageName"])
         image = cv2.imread(img_path)
         if image is None:
             raise FileNotFoundError(f"Cannot load {img_path}")

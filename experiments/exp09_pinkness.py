@@ -1,20 +1,51 @@
-"""Experiment 09: Pinkness/inflammation features (v4 channels) for GBT."""
+"""
+Experiment 09: Pinkness/inflammation features (v4 channels) for GBT.
+
+The key breakthrough experiment. v2 features used basic color channels
+(saturation, darkness, etc.) but couldn't distinguish between healthy pink
+and inflammatory red. v4 introduces a "pinkness" channel defined as:
+
+    pinkness = redness * (1 - saturation)
+
+This separates:
+- Healthy throats: pink (high redness, low saturation) -> high pinkness
+- Strep throats: angry red/inflamed (high redness, HIGH saturation) -> low pinkness
+
+Additional v4 channels: inflammation (redness * saturation -- the inverse),
+plus saturation, redness_ratio, and darkness for context.
+
+Three experiment groups:
+1. v2 baselines: same features as exp01, on holdout set (for direct comparison)
+2. v4 pinkness: the new channel set on holdout set
+3. v4 + symptoms: concatenate self-reported symptom columns (fever, sore throat,
+   etc.) with image features to test whether patient-reported data helps
+
+Result: v4 pinkness GBT = 19/24 (79.2%), our best single model. Adding
+symptoms actually hurt performance (17/24) -- at 120 samples the symptom
+distributions are too similar between classes to provide useful signal.
+"""
 import yaml
 import numpy as np
 import pickle
 
-from strep_lib import IMAGE_DIR, PROCESSED_DIR, OUTPUT_DIR, SEED, NUM_FOLDS, IMAGE_SIZE, SYMPTOM_COLS
+from strep_lib import OUTPUT_DIR, SEED, NUM_FOLDS, IMAGE_SIZE, SYMPTOM_COLS
 from strep_lib.data import load_dataframe, get_holdout_split, get_cv_folds, load_normalized_images
 from strep_lib.features import compute_channel_maps_v2, compute_channel_maps_v4, extract_all_features, build_deviation_features
 from strep_lib.models import get_gbt_pipeline
 from strep_lib.evaluate import threshold_search, print_results_table
 
-with open("configs/exp09_pinkness.yaml") as f:
+with open("experiments/configs/exp09_pinkness.yaml") as f:
     cfg = yaml.safe_load(f)
 
 
 def run_holdout_experiment(name, train_images, test_images, train_labels, test_labels,
                            channel_fn, gbt_params, thresholds, use_scaler=False):
+    """Train on full training set and evaluate on holdout with given channel function.
+
+    Returns both train and test probabilities -- train probs are needed by
+    exp12 (multimodal) for late fusion where the GBT output becomes an input
+    feature to a second-stage classifier.
+    """
     all_train, ch_names = extract_all_features(train_images, channel_fn)
     all_test, _ = extract_all_features(test_images, channel_fn, ch_names)
     template = {ch: np.mean(all_train[ch], axis=0) for ch in ch_names}
@@ -54,7 +85,7 @@ def main():
     test_probs = {}
     use_scaler = cfg["model"].get("use_scaler", False)
 
-    # v2 baselines
+    # --- Group 1: v2 baselines (for direct comparison with v4) ---
     for model_cfg in cfg["model"]["configs"]:
         name_v2 = f"v2_baseline_{model_cfg['n_estimators']}_d{model_cfg['max_depth']}"
         params = {k: v for k, v in model_cfg.items() if k != "name"}
@@ -67,7 +98,7 @@ def main():
         test_probs[name_v2] = tp
         print(f"  {name_v2}: {r['correct']}/{r['total']} miss={r['missed']} fp={r['fp']}")
 
-    # v4 pinkness
+    # --- Group 2: v4 pinkness features (the key innovation) ---
     for model_cfg in cfg["model"]["configs"]:
         name = model_cfg["name"]
         params = {k: v for k, v in model_cfg.items() if k != "name"}
@@ -80,7 +111,9 @@ def main():
         test_probs[name] = tp
         print(f"  {name}: {r['correct']}/{r['total']} miss={r['missed']} fp={r['fp']}")
 
-    # v4 pinkness + self-reported symptoms
+    # --- Group 3: v4 pinkness + self-reported symptoms ---
+    # Tests whether adding patient-reported symptoms (fever, sore throat, etc.)
+    # improves classification beyond image features alone
     for model_cfg in cfg["model"]["configs"]:
         name_sym = f"{model_cfg['name']}_symptoms"
         params = {k: v for k, v in model_cfg.items() if k != "name"}
@@ -99,6 +132,7 @@ def main():
             for i in range(len(test_images))
         ])
 
+        # Concatenate 7 binary symptom columns alongside image features
         train_symptoms = train_df[SYMPTOM_COLS].values.astype(np.float32)
         test_symptoms = test_df[SYMPTOM_COLS].values.astype(np.float32)
         X_train_combined = np.hstack([X_train_img, train_symptoms])

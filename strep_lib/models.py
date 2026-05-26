@@ -1,3 +1,15 @@
+﻿"""
+Model builders for strep throat classification.
+
+Three model families:
+- ResNet18: pretrained on ImageNet, fine-tuned on throat images (deep learning)
+- MLP: simple feedforward network on extracted feature vectors
+- GBT: gradient boosted trees via scikit-learn (our best performer)
+
+The GBT pipeline optionally includes StandardScaler preprocessing. For feature-
+based models (GBT, MLP), the input is a 1D feature vector from features.py.
+For ResNet, the input is the raw 224x224 image tensor.
+"""
 import torch
 import torch.nn as nn
 from torchvision import models
@@ -7,6 +19,15 @@ from sklearn.pipeline import Pipeline
 
 
 def make_resnet18(num_classes=2, freeze_mode="partial"):
+    """Build a ResNet18 with ImageNet weights and a custom classification head.
+
+    freeze_mode controls how much of the pretrained backbone to fine-tune:
+    - "frozen": freeze everything, only train the new head (fastest, least flexible)
+    - "partial": freeze early layers, fine-tune layer3+layer4+head (best tradeoff)
+    - anything else: fine-tune all layers (most flexible, highest overfitting risk)
+
+    The custom head adds dropout for regularization on our small dataset.
+    """
     model = models.resnet18(weights=models.ResNet18_Weights.IMAGENET1K_V1)
     if freeze_mode == "frozen":
         for param in model.parameters():
@@ -27,6 +48,7 @@ def make_resnet18(num_classes=2, freeze_mode="partial"):
 
 
 def make_efficientnet_b0(num_classes=2, freeze_mode="partial"):
+    """Build EfficientNet-B0 with custom head (alternative to ResNet18)."""
     model = models.efficientnet_b0(weights=models.EfficientNet_B0_Weights.IMAGENET1K_V1)
     if freeze_mode == "frozen":
         for param in model.parameters():
@@ -48,6 +70,11 @@ def make_efficientnet_b0(num_classes=2, freeze_mode="partial"):
 
 
 def make_mlp(input_dim, hidden_dims=(256, 128), dropout=0.5, num_classes=2):
+    """Build a simple feedforward MLP for feature-based classification.
+
+    Architecture: input -> [Linear -> ReLU -> Dropout] x N -> Linear -> output
+    Used in exp03 (MLP variants) and exp11 (cascade MLP component).
+    """
     layers = []
     prev = input_dim
     for h in hidden_dims:
@@ -59,6 +86,13 @@ def make_mlp(input_dim, hidden_dims=(256, 128), dropout=0.5, num_classes=2):
 
 def get_gbt_pipeline(n_estimators=200, max_depth=5, learning_rate=0.1,
                      subsample=1.0, random_state=42, use_scaler=True):
+    """Build a scikit-learn pipeline with optional StandardScaler + GBT.
+
+    GBT (Gradient Boosted Trees) is our best-performing model family on this
+    dataset. The scaler is optional because tree-based models don't technically
+    need feature scaling, but it can help when features have very different
+    magnitude ranges.
+    """
     steps = []
     if use_scaler:
         steps.append(("scaler", StandardScaler()))
@@ -73,6 +107,7 @@ def get_gbt_pipeline(n_estimators=200, max_depth=5, learning_rate=0.1,
 
 
 def count_params(model):
+    """Count total and trainable parameters in a PyTorch model."""
     total = sum(p.numel() for p in model.parameters())
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     return total, trainable

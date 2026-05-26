@@ -1,8 +1,26 @@
+﻿"""
+Image preprocessing and anatomical feature extraction for throat images.
+
+normalize_image() is the core preprocessing step applied to every image before
+feature extraction. It uses CLAHE (Contrast Limited Adaptive Histogram
+Equalization) on the L channel to correct for inconsistent lighting across
+different phone cameras and flash conditions.
+
+The anatomy functions (find_throat_opening, measure_redness, measure_whiteness)
+were used during exploratory analysis to understand the dataset but are not
+part of the main classification pipeline.
+"""
 import cv2
 import numpy as np
 
 
 def normalize_image(image_bgr):
+    """Normalize brightness using CLAHE on the L channel in LAB color space.
+
+    CLAHE equalizes local contrast without blowing out highlights. The 95th
+    percentile clipping prevents overly bright spots (flash reflections,
+    teeth) from dominating the normalization.
+    """
     lab = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2LAB)
     l, a, b = cv2.split(lab)
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
@@ -15,6 +33,12 @@ def normalize_image(image_bgr):
 
 
 def find_throat_opening(image_bgr):
+    """Detect the dark throat opening region using thresholding and contour fitting.
+
+    Finds the largest dark region in the image and fits an ellipse to it.
+    Returns geometric properties (center, size, aspect ratio, area ratio)
+    or None if no suitable region is found.
+    """
     gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
     blurred = cv2.GaussianBlur(gray, (15, 15), 0)
     dark_thresh = np.percentile(blurred, 15)
@@ -44,6 +68,11 @@ def find_throat_opening(image_bgr):
 
 
 def measure_redness(image_bgr, mask=None):
+    """Measure redness intensity in the LAB a-channel (higher a = more red).
+
+    Optionally restricts measurement to a masked region (e.g., throat opening).
+    Returns mean, std, and 95th percentile of the a-channel values.
+    """
     lab = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2LAB)
     a_channel = lab[:, :, 1]
     pixels = a_channel[mask > 0] if mask is not None else a_channel.flatten()
@@ -57,6 +86,11 @@ def measure_redness(image_bgr, mask=None):
 
 
 def measure_whiteness(image_bgr, roi_mask=None):
+    """Detect white patches (possible exudate/pus) using HSV thresholds.
+
+    White regions have high value (V > 180) and low saturation (S < 60).
+    Returns the fraction of the ROI covered by white patches.
+    """
     hsv = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2HSV)
     _, s, v = cv2.split(hsv)
     white_mask = ((v > 180) & (s < 60)).astype(np.uint8)

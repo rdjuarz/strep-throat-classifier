@@ -1,4 +1,23 @@
-"""EDA: v2/v4 channel feature distributions by class, correlation matrix."""
+﻿"""
+EDA: v2/v4 channel feature distributions by class, plus correlation matrix.
+
+This script computes the engineered features used in the classification
+pipeline and visualizes how well they separate the two classes. It directly
+connects the EDA to the modeling decisions:
+
+- v2 features (saturation, darkness, whiteness, yellowness, redness_ratio)
+  are the baseline features used in exp01
+- v4 features (pinkness, inflammation, inflam_ratio, sat_redness, dark_redness)
+  are the improved features from exp09 that achieved 79.2% accuracy
+
+The "feature separability" metric (Cohen's d: |mean_diff| / pooled_std) tells
+us which features have the most class-separating power before any model is
+trained. Higher separability = easier for the model to use that feature.
+
+The correlation matrix reveals which features are redundant (highly correlated)
+vs. complementary (low correlation). Redundant features waste model capacity
+without adding new information.
+"""
 import cv2
 import numpy as np
 import matplotlib
@@ -23,6 +42,7 @@ def main():
     print("Computing features for all images...")
     images = [normalize_image(img) for img in load_images(df)]
 
+    # Compute per-image mean of each channel map
     v2_means = {ch: [] for ch in ["saturation", "darkness", "whiteness", "yellowness", "redness_ratio"]}
     v4_means = {ch: [] for ch in ["pinkness", "inflammation", "inflam_ratio", "sat_redness", "dark_redness"]}
 
@@ -34,7 +54,7 @@ def main():
         for ch in v4_means:
             v4_means[ch].append(float(np.mean(v4[ch])))
 
-    # v2 feature distributions
+    # v2 feature histograms -- the baseline feature set
     fig, axes = plt.subplots(1, 5, figsize=(20, 4))
     for i, ch in enumerate(v2_means):
         vals = np.array(v2_means[ch])
@@ -47,7 +67,7 @@ def main():
     fig.savefig(FIGURES_DIR / "v2_feature_distributions.png", dpi=150)
     plt.close(fig)
 
-    # v4 feature distributions
+    # v4 feature histograms -- the improved pinkness/inflammation channels
     fig, axes = plt.subplots(1, 5, figsize=(20, 4))
     for i, ch in enumerate(v4_means):
         vals = np.array(v4_means[ch])
@@ -60,7 +80,7 @@ def main():
     fig.savefig(FIGURES_DIR / "v4_feature_distributions.png", dpi=150)
     plt.close(fig)
 
-    # Correlation matrix
+    # Correlation matrix -- shows which features are redundant vs. complementary
     all_features = {}
     all_features.update(v2_means)
     all_features.update(v4_means)
@@ -77,6 +97,7 @@ def main():
     fig.savefig(FIGURES_DIR / "feature_correlation.png", dpi=150)
     plt.close(fig)
 
+    # Feature separability: Cohen's d -- higher = better class separation
     print("Feature separability (|mean_diff| / pooled_std):")
     for ch in all_features:
         vals = np.array(all_features[ch])

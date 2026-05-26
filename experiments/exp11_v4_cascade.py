@@ -1,4 +1,28 @@
-"""Experiment 11: Updated cascade with v4 pinkness GBT + v4 MLP + ResNet18."""
+"""
+Experiment 11: Updated cascade with v4 pinkness GBT + v4 MLP + ResNet18.
+
+Builds on exp07's cascade idea but uses the improved v4 pinkness features
+instead of v2. Trains all three model types fresh (GBT, MLP, ResNet) and
+searches for the best weighted combination.
+
+What's different from exp07:
+- v4 pinkness channels instead of v2 (the best individual features from exp09)
+- Also trains v2 versions for comparison within the same experiment
+- More granular weight search (0.0 to 1.0 in 0.1 increments for each model)
+- Reports both accuracy-optimal and sensitivity-optimal cascades separately
+
+The weight search finds the best blend of:
+  combined_prob = w_resnet * resnet_prob + w_gbt * gbt_prob + w_mlp * mlp_prob
+where w_resnet + w_gbt + w_mlp = 1.0
+
+Three cascade sets are tested:
+- v4_cascade: all v4 features (ResNet + v4 GBT + v4 MLP)
+- v2_cascade: all v2 features (ResNet + v2 GBT + v2 MLP)
+- mixed: ResNet + v4 GBT + v2 MLP (best of each feature set)
+
+Result: Best cascade gets 18/24 with better sensitivity than GBT alone,
+but the v4 GBT at 19/24 still wins on raw accuracy.
+"""
 import yaml
 import cv2
 import numpy as np
@@ -11,8 +35,8 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import roc_auc_score
 from PIL import Image
 
-from strep_lib import IMAGE_DIR, PROCESSED_DIR, OUTPUT_DIR, SEED, NUM_FOLDS, IMAGE_SIZE
-from strep_lib.data import load_dataframe, get_holdout_split, get_cv_folds, load_normalized_images, ThroatDataset
+from strep_lib import OUTPUT_DIR, SEED, NUM_FOLDS, IMAGE_SIZE
+from strep_lib.data import load_dataframe, get_holdout_split, get_cv_folds, load_normalized_images, resolve_image_paths, ThroatDataset
 from strep_lib.features import (
     compute_channel_maps_v2, compute_channel_maps_v4,
     extract_all_features, build_deviation_features,
@@ -21,13 +45,14 @@ from strep_lib.models import make_resnet18, get_gbt_pipeline
 from strep_lib.augmentation import get_train_transforms, get_eval_transforms
 from strep_lib.evaluate import threshold_search, print_results_table
 
-with open("configs/exp11_v4_cascade.yaml") as f:
+with open("experiments/configs/exp11_v4_cascade.yaml") as f:
     cfg = yaml.safe_load(f)
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
 class FeatureDataset(Dataset):
+    """Wraps feature vectors for MLP training with optional noise augmentation."""
     def __init__(self, features, labels, augment=False):
         self.features = features.astype(np.float32)
         self.labels = labels
@@ -44,6 +69,7 @@ class FeatureDataset(Dataset):
 
 
 def train_gbt(train_images, test_images, train_labels, channel_fn, gbt_cfg):
+    """Train GBT on full training set with given channel function, predict on holdout."""
     all_train, ch_names = extract_all_features(train_images, channel_fn)
     all_test, _ = extract_all_features(test_images, channel_fn, ch_names)
     template = {ch: np.mean(all_train[ch], axis=0) for ch in ch_names}
@@ -68,12 +94,19 @@ def train_gbt(train_images, test_images, train_labels, channel_fn, gbt_cfg):
 
 
 def train_mlp(X_train, X_test, train_labels, mlp_cfg):
+    """Train a simple MLP on pre-extracted features and return holdout predictions.
+
+    No cross-validation here -- we train on the full training set since the
+    holdout set provides our evaluation. The MLP sees scaled features with
+    noise augmentation during training.
+    """
     scaler = StandardScaler().fit(X_train)
     train_ds = FeatureDataset(scaler.transform(X_train), train_labels, augment=True)
     test_ds = FeatureDataset(scaler.transform(X_test), np.zeros(len(X_test)))
     train_loader = DataLoader(train_ds, batch_size=16, shuffle=True)
     test_loader = DataLoader(test_ds, batch_size=64, shuffle=False)
 
+    # Build MLP: input -> hidden layers with BN/GELU/dropout -> bottleneck -> 2-class output
     input_dim = X_train.shape[1]
     hidden = tuple(mlp_cfg["hidden_dims"])
     layers = []
@@ -84,6 +117,7 @@ def train_mlp(X_train, X_test, train_labels, mlp_cfg):
             nn.Dropout(mlp_cfg["dropout"]),
         ])
         prev = h
+    # Bottleneck layer before final classification
     layers.extend([nn.Linear(prev, 16), nn.GELU(), nn.Dropout(0.25), nn.Linear(16, 2)])
     model = nn.Sequential(*layers).to(DEVICE)
 
@@ -109,8 +143,14 @@ def train_mlp(X_train, X_test, train_labels, mlp_cfg):
 
 
 def train_resnet_ensemble(train_df, test_df, train_labels, test_labels, resnet_cfg):
-    train_paths = [str(IMAGE_DIR / r["ImageName"]) for _, r in train_df.iterrows()]
-    test_paths = [str(IMAGE_DIR / r["ImageName"]) for _, r in test_df.iterrows()]
+    """Train 5-fold ResNet ensemble and average holdout predictions.
+
+    Each fold trains on ~80% of training data, validates on ~20%, and then
+    predicts on the holdout. Averaging 5 models' predictions reduces the
+    high variance inherent in fine-tuning a large model on small data.
+    """
+    train_paths = resolve_image_paths(train_df)
+    test_paths = resolve_image_paths(test_df)
     folds = get_cv_folds(train_labels)
     all_test_probs = []
 
@@ -191,26 +231,24 @@ def main():
     print(f"Train: {len(train_df)}, Test: {len(test_df)}")
     print(f"Test class balance: {test_labels.sum()} pos, {(1-test_labels).sum()} neg")
 
-    # === Load images ===
     print("\nLoading images...")
     train_images = load_normalized_images(train_df)
     test_images = load_normalized_images(test_df)
 
-    # === Train v4 GBT ===
+    # === Train individual models ===
+
     print("\n--- Training v4 Pinkness GBT ---")
     gbt_v4_probs, feat_dim = train_gbt(
         train_images, test_images, train_labels, compute_channel_maps_v4, cfg["models"]["gbt"])
     r = threshold_search(gbt_v4_probs, test_labels, thresholds)
     print(f"  v4 GBT: {r['correct']}/{n} miss={r['missed']} fp={r['fp']} sens={r['sensitivity']:.0%}")
 
-    # === Train v2 GBT (baseline comparison) ===
     print("\n--- Training v2 GBT (baseline) ---")
     gbt_v2_probs, _ = train_gbt(
         train_images, test_images, train_labels, compute_channel_maps_v2, cfg["models"]["gbt"])
     r = threshold_search(gbt_v2_probs, test_labels, thresholds)
     print(f"  v2 GBT: {r['correct']}/{n} miss={r['missed']} fp={r['fp']} sens={r['sensitivity']:.0%}")
 
-    # === Train v4 MLP ===
     print("\n--- Training v4 MLP ---")
     all_train_v4, ch_names = extract_all_features(train_images, compute_channel_maps_v4)
     all_test_v4, _ = extract_all_features(test_images, compute_channel_maps_v4, ch_names)
@@ -227,7 +265,6 @@ def main():
     r = threshold_search(mlp_v4_probs, test_labels, thresholds)
     print(f"  v4 MLP: {r['correct']}/{n} miss={r['missed']} fp={r['fp']} sens={r['sensitivity']:.0%}")
 
-    # === Train v2 MLP (baseline) ===
     print("\n--- Training v2 MLP (baseline) ---")
     all_train_v2, ch_v2 = extract_all_features(train_images, compute_channel_maps_v2)
     all_test_v2, _ = extract_all_features(test_images, compute_channel_maps_v2, ch_v2)
@@ -244,14 +281,14 @@ def main():
     r = threshold_search(mlp_v2_probs, test_labels, thresholds)
     print(f"  v2 MLP: {r['correct']}/{n} miss={r['missed']} fp={r['fp']} sens={r['sensitivity']:.0%}")
 
-    # === Train ResNet18 ===
     print("\n--- Training ResNet18 ---")
     resnet_probs = train_resnet_ensemble(
         train_df, test_df, train_labels, test_labels, cfg["models"]["resnet"])
     r = threshold_search(resnet_probs, test_labels, thresholds)
     print(f"  ResNet18: {r['correct']}/{n} miss={r['missed']} fp={r['fp']} sens={r['sensitivity']:.0%}")
 
-    # === Cascade weight search ===
+    # === Exhaustive cascade weight search ===
+    # Try every valid combination of weights for three model types
     print(f"\n{'='*90}")
     print("CASCADE WEIGHT SEARCH")
     print(f"{'='*90}")
@@ -292,6 +329,7 @@ def main():
 
     all_results.sort(key=lambda x: (-x["correct"], x["missed"], x["fp"]))
 
+    # Show top results by raw accuracy
     print(f"\nTOP 20 BY ACCURACY:")
     seen = set()
     count = 0
@@ -307,6 +345,7 @@ def main():
         if count >= 20:
             break
 
+    # Show top results optimized for sensitivity (missing <= 2 strep cases)
     print(f"\nTOP BY SENSITIVITY (miss <= 2):")
     sensitive = sorted([r for r in all_results if r["missed"] <= 2],
                        key=lambda x: (-x["correct"], x["fp"]))
@@ -324,7 +363,7 @@ def main():
         if count >= 10:
             break
 
-    # === Individual model summary ===
+    # === Summary of individual models for quick reference ===
     print(f"\n{'='*90}")
     print("INDIVIDUAL MODEL SUMMARY")
     print(f"{'='*90}")

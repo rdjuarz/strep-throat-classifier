@@ -1,0 +1,58 @@
+experiment:
+  name: "Multimodal: Image + Symptoms with Augmentation"
+  description: >
+    Test whether self-reported symptoms improve classification when combined
+    with image features, and whether augmenting the training images helps
+    the multimodal MLP stop overfitting on the small dataset.
+
+data:
+  holdout_ratio: 0.2
+  seed: 42
+  cv_folds: 5
+
+features:
+  channel_version: "v4"
+  grid_size: 14
+  image_size: 224
+
+augmentations:
+  - name: "none"
+    description: "No augmentation -- original 96 training images only"
+  - name: "hflip"
+    description: "Horizontal flip -- throats are symmetric, clean 2x"
+    params:
+      p: 1.0
+  - name: "color_jitter"
+    description: "Brightness/contrast/saturation variation"
+    params:
+      brightness: 0.3
+      contrast: 0.3
+      saturation: 0.3
+      hue: 0.05
+  - name: "blur"
+    description: "Gaussian blur -- out-of-focus phone camera sim"
+    params:
+      kernel_size: 3
+      sigma_min: 0.1
+      sigma_max: 1.0
+
+models:
+  mlp:
+    hidden_dims: [128, 64]
+    dropout: 0.3
+    learning_rate: 0.001
+    epochs: 200
+    patience: 30
+
+  gbt:
+    n_estimators: 200
+    max_depth: 3
+    learning_rate: 0.1
+
+  late_fusion:
+    n_estimators: 100
+    max_depth: 2
+    learning_rate: 0.1
+
+evaluation:
+  thresholds: [0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6]

@@ -1,4 +1,20 @@
-"""Experiment 06: Honest holdout evaluation of top models on 20% test set."""
+"""
+Experiment 06: Honest holdout evaluation of top models on 20% test set.
+
+This is the first experiment to touch the held-out test set (24 images).
+All prior experiments used only cross-validation on the training set.
+The holdout gives us an unbiased estimate of real-world performance.
+
+Models evaluated:
+- GBT with v2 features (two hyperparameter configs)
+- ResNet18 with 5-fold ensemble (average predictions from 5 fold-trained models)
+
+The ResNet ensemble trains 5 separate models (one per CV fold) on the training
+set, then averages their holdout predictions. This reduces variance from any
+single model's random initialization.
+
+Results feed into exp07 (cascade) which combines these models' strengths.
+"""
 import yaml
 import cv2
 import numpy as np
@@ -11,14 +27,14 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import roc_auc_score
 from PIL import Image
 
-from strep_lib import IMAGE_DIR, PROCESSED_DIR, OUTPUT_DIR, SEED, NUM_FOLDS, IMAGE_SIZE
-from strep_lib.data import load_dataframe, get_holdout_split, get_cv_folds, load_normalized_images, ThroatDataset
+from strep_lib import OUTPUT_DIR, SEED, NUM_FOLDS, IMAGE_SIZE
+from strep_lib.data import load_dataframe, get_holdout_split, get_cv_folds, load_normalized_images, resolve_image_paths, ThroatDataset
 from strep_lib.features import compute_channel_maps_v2, extract_all_features, build_deviation_features
 from strep_lib.models import make_resnet18, get_gbt_pipeline
 from strep_lib.augmentation import get_train_transforms, get_eval_transforms
 from strep_lib.evaluate import threshold_search, print_results_table
 
-with open("configs/exp06_holdout_eval.yaml") as f:
+with open("experiments/configs/exp06_holdout_eval.yaml") as f:
     cfg = yaml.safe_load(f)
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -41,6 +57,11 @@ class FeatureDataset(Dataset):
 
 
 def train_gbt_holdout(train_images, train_labels, test_images, test_labels, name, params):
+    """Train GBT on full training set and predict on holdout.
+
+    Unlike CV experiments, here we use ALL training data for the template
+    and model fitting, since we have a separate test set for evaluation.
+    """
     all_train_data, ch_names = extract_all_features(train_images, compute_channel_maps_v2)
     all_test_data, _ = extract_all_features(test_images, compute_channel_maps_v2, ch_names)
     template = {ch: np.mean(all_train_data[ch], axis=0) for ch in ch_names}
@@ -61,8 +82,14 @@ def train_gbt_holdout(train_images, train_labels, test_images, test_labels, name
 
 
 def train_resnet_holdout(train_df, test_df, train_labels, test_labels):
-    train_paths = [str(IMAGE_DIR / r["ImageName"]) for _, r in train_df.iterrows()]
-    test_paths = [str(IMAGE_DIR / r["ImageName"]) for _, r in test_df.iterrows()]
+    """Train 5 ResNet18 models (one per fold) and ensemble their holdout predictions.
+
+    Each fold model is trained on ~80% of training data and validated on ~20%.
+    All 5 models then predict on the holdout set, and we average those predictions.
+    This gives a more stable estimate than any single model.
+    """
+    train_paths = resolve_image_paths(train_df)
+    test_paths = resolve_image_paths(test_df)
 
     folds = get_cv_folds(train_labels)
     all_test_probs = []
@@ -101,6 +128,7 @@ def train_resnet_holdout(train_df, test_df, train_labels, test_labels):
                 best_auc = auc
                 best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
 
+        # Use best checkpoint to predict on holdout
         model.load_state_dict(best_state)
         model.eval()
         test_ds = ThroatDataset(test_paths, test_labels, get_eval_transforms())
@@ -112,6 +140,7 @@ def train_resnet_holdout(train_df, test_df, train_labels, test_labels):
         all_test_probs.append(np.array(fold_probs))
         print(f"    Fold {fold+1}: val_auc={best_auc:.3f}")
 
+    # Average all 5 fold models' predictions for the final ensemble
     return np.mean(all_test_probs, axis=0)
 
 

@@ -1,20 +1,42 @@
-"""Experiment 04: Reinhard stain normalization — impact on all model types."""
+"""
+Experiment 04: Reinhard stain normalization -- impact on all model types.
+
+Medical images often have inconsistent lighting and color balance due to
+different cameras, flash settings, and ambient light. Reinhard stain
+normalization (originally designed for histopathology slides) maps each
+image's LAB color distribution to match a reference distribution computed
+from the training set mean/std.
+
+This experiment compares GBT performance on raw (already brightness-normalized)
+images vs. Reinhard-normalized images to see if standardizing color helps.
+
+Result: Stain normalization actually hurt GBT performance. The color variation
+between strep and healthy throats IS the signal -- normalizing it away removes
+the very features the model needs. This makes sense: unlike histopathology
+where stain variation is noise, throat redness/inflammation is diagnostic.
+"""
 import yaml
 import cv2
 import numpy as np
 import pickle
 
-from strep_lib import IMAGE_DIR, PROCESSED_DIR, OUTPUT_DIR, SEED, NUM_FOLDS, IMAGE_SIZE
+from strep_lib import OUTPUT_DIR, SEED, NUM_FOLDS, IMAGE_SIZE
 from strep_lib.data import load_dataframe, get_holdout_split, get_cv_folds, load_images, load_normalized_images
 from strep_lib.features import compute_channel_maps_v2, extract_all_features, compute_grid_features, build_deviation_features
 from strep_lib.models import get_gbt_pipeline
 from strep_lib.evaluate import threshold_search, print_results_table
 
-with open("configs/exp04_stain_norm.yaml") as f:
+with open("experiments/configs/exp04_stain_norm.yaml") as f:
     cfg = yaml.safe_load(f)
 
 
 def reinhard_normalize(image_bgr, ref_mean, ref_std):
+    """Map an image's LAB channels to match a reference mean and std.
+
+    For each LAB channel: subtract the image's mean, divide by its std,
+    multiply by the reference std, and add the reference mean. This forces
+    all images to share the same color distribution.
+    """
     lab = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
     for c in range(3):
         ch = lab[:, :, c]
@@ -26,6 +48,10 @@ def reinhard_normalize(image_bgr, ref_mean, ref_std):
 
 
 def compute_reference_stats(images):
+    """Compute the average LAB mean and std across all training images.
+
+    This becomes the target distribution that all images get mapped to.
+    """
     all_means, all_stds = [], []
     for img in images:
         lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
@@ -35,6 +61,7 @@ def compute_reference_stats(images):
 
 
 def run_gbt_experiment(name, images, labels, gbt_params, thresholds):
+    """Standard GBT 5-fold CV on v2 features (same as exp01)."""
     all_channel_data, channel_names = extract_all_features(images, compute_channel_maps_v2)
     folds = get_cv_folds(labels)
     n = len(labels)
@@ -67,6 +94,7 @@ def main():
     thresholds = cfg["evaluation"]["thresholds"]
 
     print("Loading images...")
+    # Load both normalized (our standard preprocessing) and raw versions
     norm_images = load_normalized_images(train_df)
     raw_images = load_images(train_df, use_processed=False)
 
@@ -74,6 +102,7 @@ def main():
     ref_mean, ref_std = compute_reference_stats(norm_images)
     stain_images = [reinhard_normalize(img, ref_mean, ref_std) for img in norm_images]
 
+    # Compare each GBT config on raw vs. stain-normalized images
     results = []
     for mode_name, images in [("raw", norm_images), ("stain", stain_images)]:
         for model_cfg in cfg["model"]["gbt_configs"]:

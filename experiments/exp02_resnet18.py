@@ -1,4 +1,22 @@
-"""Experiment 02: ResNet18 fine-tuning with heavy augmentation."""
+"""
+Experiment 02: ResNet18 fine-tuning with heavy augmentation.
+
+Tests whether a pretrained deep learning model can outperform hand-crafted
+features on this small dataset (120 images). Uses ImageNet-pretrained ResNet18
+with the final FC layer replaced for binary classification.
+
+Key design choices:
+- Multiple freeze modes tested (full, partial, head-only) to find the right
+  balance between leveraging pretrained features and adapting to throat images
+- Heavy augmentation (rotation, color jitter, flips) to fight overfitting on
+  just 96 training images
+- Learning rate warmup followed by cosine annealing to stabilize early training
+- Multiple random seeds to measure variance from weight initialization
+- 5-fold CV within each seed to get reliable AUC estimates
+
+Result: ResNet catches nearly all strep cases (high sensitivity) but has many
+false positives (low specificity) -- it tends to call everything positive.
+"""
 import yaml
 import numpy as np
 import pickle
@@ -7,30 +25,37 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from sklearn.metrics import roc_auc_score
 
-from strep_lib import IMAGE_DIR, OUTPUT_DIR, SEED, NUM_FOLDS, IMAGE_SIZE
-from strep_lib.data import load_dataframe, get_holdout_split, get_cv_folds, ThroatDataset
+from strep_lib import OUTPUT_DIR, SEED, NUM_FOLDS, IMAGE_SIZE
+from strep_lib.data import load_dataframe, get_holdout_split, get_cv_folds, resolve_image_paths, ThroatDataset
 from strep_lib.models import make_resnet18, count_params
 from strep_lib.augmentation import get_train_transforms, get_eval_transforms
 from strep_lib.evaluate import threshold_search, print_results_table
 
-with open("configs/exp02_resnet18.yaml") as f:
+with open("experiments/configs/exp02_resnet18.yaml") as f:
     cfg = yaml.safe_load(f)
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
 def train_one_fold(model, train_loader, val_loader, epochs, lr, patience=30):
+    """Train ResNet for one CV fold with warmup + cosine annealing schedule.
+
+    Early stopping on validation AUC prevents overfitting -- with only ~19
+    validation images per fold, the model can memorize quickly.
+    """
     optimizer = torch.optim.AdamW(
         filter(lambda p: p.requires_grad, model.parameters()),
         lr=lr, weight_decay=cfg["training"]["weight_decay"])
     warmup_epochs = min(10, epochs // 5)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(
         optimizer, T_0=max(epochs - warmup_epochs, 1), T_mult=1)
+    # Label smoothing helps prevent overconfident predictions on small datasets
     criterion = torch.nn.CrossEntropyLoss(
         label_smoothing=cfg["training"]["label_smoothing"])
 
     best_auc, best_state, no_improve = 0.0, None, 0
     for epoch in range(epochs):
+        # Linear warmup: ramp LR from 0 to target over first few epochs
         if epoch < warmup_epochs:
             for pg in optimizer.param_groups:
                 pg["lr"] = lr * (epoch + 1) / warmup_epochs
@@ -45,6 +70,8 @@ def train_one_fold(model, train_loader, val_loader, epochs, lr, patience=30):
             optimizer.step()
         if epoch >= warmup_epochs:
             scheduler.step()
+
+        # Validate after each epoch
         model.eval()
         all_probs, all_labels = [], []
         with torch.no_grad():
@@ -74,8 +101,8 @@ def main():
     df = load_dataframe()
     train_df, test_df = get_holdout_split(df)
     labels = train_df["label_int"].values
-    image_paths = [str(IMAGE_DIR / row["ImageName"]) for _, row in train_df.iterrows()]
-    test_paths = [str(IMAGE_DIR / row["ImageName"]) for _, row in test_df.iterrows()]
+    image_paths = resolve_image_paths(train_df)
+    test_paths = resolve_image_paths(test_df)
     test_labels = test_df["label_int"].values
 
     results = []
@@ -89,6 +116,7 @@ def main():
         print(f"    Params: {total:,} total, {trainable:,} trainable")
         del sample
 
+        # Run multiple seeds to measure variance from random initialization
         seed_aucs = []
         for seed in seeds:
             folds = get_cv_folds(labels, seed=seed)

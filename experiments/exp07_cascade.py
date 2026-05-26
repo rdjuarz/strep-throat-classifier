@@ -1,4 +1,23 @@
-"""Experiment 07: Two-stage cascade — ResNet catches all, GBT/MLP filters FPs."""
+﻿"""
+Experiment 07: Two-stage cascade -- ResNet catches all, GBT/MLP filters FPs.
+
+The idea: ResNet has near-perfect sensitivity (catches all strep cases) but
+low specificity (too many false positives). GBT has better specificity. So we
+use ResNet as a first-pass filter (flag anything suspicious) and then use GBT
+or majority voting to override the false positives.
+
+Three cascade strategies tested:
+1. GBT gatekeeper: ResNet flags positives at a low threshold, then GBT
+   overrides to negative if its confidence is below a higher threshold
+2. Weighted cascade: blend ResNet + GBT + MLP probabilities with different
+   weights and threshold the combined score
+3. Majority vote: each model votes independently, predict positive if 2+ agree
+
+This experiment uses holdout probabilities from exp06, so no new models are
+trained -- it's a post-hoc combination search.
+
+Depends on: exp06 must be run first.
+"""
 import yaml
 import numpy as np
 import pickle
@@ -6,11 +25,12 @@ import pickle
 from strep_lib import OUTPUT_DIR
 from strep_lib.evaluate import threshold_search, print_results_table
 
-with open("configs/exp07_cascade.yaml") as f:
+with open("experiments/configs/exp07_cascade.yaml") as f:
     cfg = yaml.safe_load(f)
 
 
 def load_holdout_probs():
+    """Load holdout predictions from exp06."""
     path = OUTPUT_DIR / "exp06_holdout_eval.pkl"
     if not path.exists():
         print("Run exp06 first.")
@@ -37,11 +57,13 @@ def main():
     results = []
 
     # Strategy 1: GBT gatekeeper
+    # ResNet flags at low threshold (catches everything), GBT overrides FPs
     for rt in [0.15, 0.2, 0.25]:
         for gt in [0.4, 0.5, 0.6]:
             preds = np.zeros(n, dtype=int)
             resnet_pos = resnet_probs >= rt
             preds[resnet_pos] = 1
+            # Override: if ResNet says positive but GBT disagrees, flip to negative
             override = resnet_pos & (gbt_probs < gt)
             preds[override] = 0
             correct = (preds == test_labels).sum()
@@ -56,7 +78,7 @@ def main():
                 "specificity": 1 - fp / (n - test_labels.sum()),
             })
 
-    # Strategy 2: Weighted cascade
+    # Strategy 2: Weighted probability blending
     for wr in [0.4, 0.5, 0.6, 0.7]:
         for wg in [0.1, 0.2, 0.3]:
             wm = round(1.0 - wr - wg, 2)
@@ -77,7 +99,7 @@ def main():
                     "specificity": 1 - fp / (n - test_labels.sum()) if (n - test_labels.sum()) > 0 else 0,
                 })
 
-    # Strategy 3: Majority vote cascade
+    # Strategy 3: Majority vote -- predict positive if at least 2 of 3 models agree
     for rt in [0.15, 0.2]:
         for gt in [0.4, 0.5]:
             for mt in [0.4, 0.5]:

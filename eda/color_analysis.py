@@ -1,4 +1,20 @@
-"""EDA: Per-class color distributions in LAB and HSV color spaces."""
+﻿"""
+EDA: Per-class color distributions in LAB and HSV color spaces.
+
+Compares the average color properties of strep vs. healthy throat images.
+This analysis motivated the feature engineering choices in the experiments:
+- LAB a* channel (green-red axis) shows some separation between classes,
+  which led to the redness_ratio feature in v2
+- HSV saturation differences between classes led to the pinkness insight
+  in v4 (healthy = pink/desaturated, strep = red/saturated)
+
+Three plot types generated:
+1. Histograms: show the full distribution overlap between classes
+2. Box plots: show median, quartiles, and outliers side by side
+3. Summary statistics: printed mean +/- std for each channel
+
+All images are normalized before analysis to match what the models see.
+"""
 import cv2
 import numpy as np
 import matplotlib
@@ -17,6 +33,7 @@ def main():
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     df = load_dataframe()
 
+    # Compute per-image mean LAB and HSV values, grouped by class
     strep_lab, healthy_lab = [], []
     strep_hsv, healthy_hsv = [], []
 
@@ -41,7 +58,7 @@ def main():
     strep_hsv = np.array(strep_hsv)
     healthy_hsv = np.array(healthy_hsv)
 
-    # LAB distributions
+    # LAB channel histograms -- a* channel shows the most class separation
     fig, axes = plt.subplots(1, 3, figsize=(15, 4))
     lab_names = ["L (Lightness)", "a* (Green-Red)", "b* (Blue-Yellow)"]
     for i, name in enumerate(lab_names):
@@ -54,7 +71,7 @@ def main():
     fig.savefig(FIGURES_DIR / "lab_distributions.png", dpi=150)
     plt.close(fig)
 
-    # HSV distributions
+    # HSV channel histograms -- saturation is the key differentiator
     fig, axes = plt.subplots(1, 3, figsize=(15, 4))
     hsv_names = ["Hue", "Saturation", "Value"]
     for i, name in enumerate(hsv_names):
@@ -67,7 +84,7 @@ def main():
     fig.savefig(FIGURES_DIR / "hsv_distributions.png", dpi=150)
     plt.close(fig)
 
-    # Box plots
+    # Side-by-side box plots for quick visual comparison
     fig, axes = plt.subplots(2, 3, figsize=(15, 8))
     for i, name in enumerate(lab_names):
         data = [healthy_lab[:, i], strep_lab[:, i]]
@@ -86,7 +103,7 @@ def main():
     fig.savefig(FIGURES_DIR / "color_boxplots.png", dpi=150)
     plt.close(fig)
 
-    # Print summary statistics
+    # Print summary statistics for quick reference
     print("LAB Mean Values:")
     for i, name in enumerate(["L", "a*", "b*"]):
         print(f"  {name}: Healthy={healthy_lab[:, i].mean():.1f}+/-{healthy_lab[:, i].std():.1f}  "

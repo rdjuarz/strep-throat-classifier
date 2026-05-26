@@ -1,3 +1,14 @@
+﻿"""
+Evaluation metrics, threshold search, and visualization for classification results.
+
+The key function is threshold_search(), which finds the decision threshold that
+maximizes correct predictions. Medical classifiers often use thresholds other
+than 0.5 because the cost of missing a strep case (false negative) is different
+from a false alarm (false positive).
+
+Plotting functions generate confusion matrices and ROC curves saved as PNGs
+for the results directory.
+"""
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
@@ -11,6 +22,7 @@ from sklearn.metrics import (
 
 
 def compute_metrics(probs, labels, threshold=0.5):
+    """Compute a full set of classification metrics at a given threshold."""
     preds = (probs >= threshold).astype(int)
     tn, fp, fn, tp = confusion_matrix(labels, preds).ravel()
     return {
@@ -26,6 +38,12 @@ def compute_metrics(probs, labels, threshold=0.5):
 
 
 def threshold_search(probs, labels, thresholds=None):
+    """Find the decision threshold that maximizes correct predictions.
+
+    Sweeps through candidate thresholds and returns the one with the highest
+    accuracy. Also reports sensitivity (strep detection rate) and specificity
+    (healthy detection rate) at that threshold.
+    """
     if thresholds is None:
         thresholds = [0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6]
     best_result = None
@@ -52,6 +70,7 @@ def threshold_search(probs, labels, thresholds=None):
 
 
 def print_results_table(results, title="Results"):
+    """Pretty-print a comparison table of model results."""
     print(f"\n{'='*90}")
     print(title)
     print(f"{'='*90}")
@@ -63,6 +82,7 @@ def print_results_table(results, title="Results"):
 
 
 def plot_confusion_matrix(labels, preds, save_path):
+    """Save a confusion matrix heatmap as a PNG."""
     cm = confusion_matrix(labels, preds)
     fig, ax = plt.subplots(figsize=(6, 5))
     sns.heatmap(cm, annot=True, fmt="d", cmap="Blues",
@@ -77,6 +97,7 @@ def plot_confusion_matrix(labels, preds, save_path):
 
 
 def plot_roc_curve(labels, probs, save_path, label=None):
+    """Save an ROC curve plot as a PNG."""
     auc = roc_auc_score(labels, probs)
     fpr, tpr, _ = roc_curve(labels, probs)
     fig, ax = plt.subplots(figsize=(6, 5))
