@@ -1,0 +1,26 @@
+experiment:
+  name: "Holdout Evaluation"
+  description: "Final honest evaluation of top models on 20% held-out test set"
+
+data:
+  holdout_ratio: 0.2
+  seed: 42
+  cv_folds: 5
+
+models_to_evaluate:
+  - "GBT_v2"
+  - "GBT_orig"
+  - "ResNet18_partial"
+  - "MLP_small_CLAHE"
+  - "LogReg"
+
+ensemble_combos:
+  - name: "Majority3"
+    models: ["GBT_v2", "ResNet18_partial", "MLP_small_CLAHE"]
+    strategy: "majority_vote"
+  - name: "WeightedRGM"
+    models: ["ResNet18_partial", "GBT_v2", "MLP_small_CLAHE"]
+    weights: [0.6, 0.3, 0.1]
+
+evaluation:
+  thresholds: [0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6]

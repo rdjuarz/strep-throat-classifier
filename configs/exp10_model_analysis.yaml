@@ -1,0 +1,27 @@
+experiment:
+  name: "Model Analysis"
+  description: "Deep dive into model decisions — importances, Grad-CAM, error patterns"
+
+data:
+  holdout_ratio: 0.2
+  seed: 42
+
+analyses:
+  - type: "gbt_feature_importance"
+    model: "GBT_v2"
+  - type: "grad_cam"
+    model: "ResNet18_partial"
+    layer: "layer4"
+  - type: "per_image_comparison"
+    models: ["GBT_v2", "ResNet18_partial", "MLP_small"]
+  - type: "disagreement_analysis"
+  - type: "error_pattern_analysis"
+    cascade_weights:
+      resnet: 0.6
+      gbt: 0.3
+      mlp: 0.1
+    threshold: 0.35
+
+output:
+  save_grad_cam_images: true
+  save_per_image_csv: true

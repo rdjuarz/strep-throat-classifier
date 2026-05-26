@@ -1,0 +1,29 @@
+experiment:
+  name: "Two-Stage Cascade"
+  description: "ResNet catches all positives, GBT/MLP filters false positives"
+
+data:
+  holdout_ratio: 0.2
+  seed: 42
+
+cascade:
+  stage1:
+    model: "ResNet18_partial"
+    threshold: 0.15  # low threshold for 100% sensitivity
+  stage2:
+    strategies:
+      - name: "GBT_filter"
+        model: "GBT_v2"
+        threshold: 0.5
+      - name: "Cascade_vote"
+        models: ["GBT_v2", "MLP_small"]
+        require_agreement: 2
+      - name: "Weighted_cascade"
+        weights:
+          resnet: 0.6
+          gbt: 0.3
+          mlp: 0.1
+        threshold: 0.35
+
+evaluation:
+  thresholds: [0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6]

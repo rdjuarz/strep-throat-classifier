@@ -1,0 +1,31 @@
+experiment:
+  name: "Baseline GBT"
+  description: "Gradient Boosted Trees on v2 color channel deviation features"
+
+data:
+  holdout_ratio: 0.2
+  seed: 42
+  cv_folds: 5
+
+features:
+  channel_version: "v2"
+  channels: ["saturation", "darkness", "whiteness", "yellowness", "redness_ratio"]
+  grid_size: 14
+  image_size: 224
+
+model:
+  type: "gbt"
+  configs:
+    - name: "GBT_orig"
+      n_estimators: 100
+      max_depth: 3
+      learning_rate: 0.1
+      subsample: 1.0
+    - name: "GBT_v2"
+      n_estimators: 200
+      max_depth: 5
+      learning_rate: 0.1
+      subsample: 0.8
+
+evaluation:
+  thresholds: [0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6]

@@ -1,0 +1,31 @@
+experiment:
+  name: "Color Profiles"
+  description: "Class-conditional color templates — learn strep vs healthy color separately"
+
+data:
+  holdout_ratio: 0.2
+  seed: 42
+  cv_folds: 5
+
+features:
+  channel_version: "v2"
+  color_profiles:
+    color_space: "LAB"
+    template_method: "mean"  # per-class mean image in LAB space
+    features: ["dist_strep", "dist_healthy", "dist_ratio"]
+  grid_size: 14
+  image_size: 224
+
+model:
+  type: "gbt"
+  configs:
+    - name: "CP_v2_dist"
+      n_estimators: 200
+      max_depth: 5
+    - name: "CP_v2_combined"
+      n_estimators: 200
+      max_depth: 5
+      extra_channels: ["saturation", "redness_ratio"]
+
+evaluation:
+  thresholds: [0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6]

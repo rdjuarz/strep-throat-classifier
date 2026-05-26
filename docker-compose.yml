@@ -1,0 +1,21 @@
+services:
+  strep:
+    build: .
+    volumes:
+      - ./take_home_assignment:/data:ro
+      - ./results:/app/results
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+    working_dir: /app
+    command: >
+      bash -c "
+        python prepare_data.py &&
+        python experiments/exp09_pinkness.py
+      "

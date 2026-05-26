@@ -1,0 +1,42 @@
+experiment:
+  name: "V4 Pinkness Cascade"
+  description: "Updated cascade using v4 pinkness GBT + v4 MLP + ResNet18"
+
+data:
+  holdout_ratio: 0.2
+  seed: 42
+  cv_folds: 5
+
+features:
+  channel_version: "v4"
+  grid_size: 14
+  image_size: 224
+
+models:
+  resnet:
+    type: "resnet18"
+    freeze_mode: "partial"
+    epochs: 100
+    learning_rate: 0.0003
+    batch_size: 16
+  gbt:
+    type: "gbt"
+    n_estimators: 200
+    max_depth: 3
+    learning_rate: 0.1
+  mlp:
+    type: "mlp"
+    hidden_dims: [64, 32]
+    dropout: 0.3
+    epochs: 100
+    learning_rate: 0.001
+
+cascade:
+  weight_search:
+    resnet: [0.4, 0.5, 0.6, 0.7]
+    gbt: [0.1, 0.2, 0.3, 0.4]
+    mlp: [0.0, 0.1, 0.2]
+  thresholds: [0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6]
+
+evaluation:
+  thresholds: [0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6]

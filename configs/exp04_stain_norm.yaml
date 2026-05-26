@@ -1,0 +1,29 @@
+experiment:
+  name: "Stain Normalization"
+  description: "Reinhard LAB stain normalization — test impact on all model types"
+
+data:
+  holdout_ratio: 0.2
+  seed: 42
+  cv_folds: 5
+
+features:
+  image_size: 224
+  stain_normalization:
+    method: "reinhard"
+    reference: "mean"  # use mean of training set as reference
+
+model:
+  types: ["gbt", "resnet18", "mlp"]
+  gbt_configs:
+    - name: "GBT_stain"
+      n_estimators: 200
+      max_depth: 5
+      learning_rate: 0.1
+    - name: "GBT_stain_tuned"
+      n_estimators: 300
+      max_depth: 3
+      learning_rate: 0.05
+
+evaluation:
+  thresholds: [0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6]
