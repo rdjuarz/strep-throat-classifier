@@ -95,7 +95,6 @@ results/
     exp12_multimodal.pkl
     ...
   figures/          # EDA plots (class distribution, color analysis, etc.)
-  tables/           # CSV exports from model analysis
 ```
 
 Each pkl file contains:
@@ -164,7 +163,6 @@ strep-throat-classifier/
 |-- results/                # all outputs (persisted via volume mount)
 |   |-- model_outputs/      # pkl files from experiments
 |   |-- figures/            # EDA plots
-|   |-- tables/             # CSV exports
 |
 |-- datasets/               # all processed data (persisted via volume mount)
 |   |-- raw/                # copy of original images + CSV
